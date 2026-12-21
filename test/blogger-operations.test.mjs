@@ -116,3 +116,11 @@ test('stale SDK body is never used; independently read origin must match metadat
  const ledger=await createBlobLedger(stale);await ledger.withLock('a',async()=>{});assert.equal(used,1);
  const mismatch=await createBlobLedger({...stale,head:async()=>({etag:'unknown'})});await assert.rejects(mismatch.withLock('a',async()=>assert.fail()),e=>e.ledgerReason==='METADATA_MISMATCH');
 });
+
+test('draft preflight and remote verify use a snapshot and do not publish',async()=>{
+ const f=await fixture(),a=await approved(f);
+ await f.ops.createApprovedDraft({queueId:original.id,approvalDigest:a.approvalDigest});
+ assert.deepEqual(await f.ops.preflight({queueId:original.id,approvalDigest:a.approvalDigest,reservation:true}),{ok:true,stage:'reservation-ready'});
+ assert.equal((await f.ops.verify({queueId:original.id})).observedStatus,'DRAFT');
+ assert.deepEqual(f.stats(),{drafts:1,reserves:0});
+});
