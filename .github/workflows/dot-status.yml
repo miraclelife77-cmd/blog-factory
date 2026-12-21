@@ -1,0 +1,39 @@
+name: BLOG FACTORY read-only connection check
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: none
+
+jobs:
+  status:
+    if: github.repository_id == '1406564098' && github.actor_id == '296376926' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify authenticated server status
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const audience = 'https://blog-factory-omega.vercel.app/dot-status';
+          const url = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+          url.searchParams.set('audience', audience);
+          const req = await fetch(url, {
+            redirect: 'error',
+            headers: { Authorization: 'Bearer ' + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN },
+            signal: AbortSignal.timeout(15000)
+          });
+          if (!req.ok) throw new Error('OIDC request rejected');
+          const {value:token} = await req.json();
+          if (typeof token !== 'string') throw new Error('OIDC token unavailable');
+          const res = await fetch('https://blog-factory-omega.vercel.app/api/blogger-ops-agent', {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+            headers: {'Content-Type':'application/json', Authorization:'Bearer '+token},
+            body: JSON.stringify({action:'oidc-status'})
+          });
+          if (!res.ok) throw new Error('Status check rejected: '+res.status);
+          const result = await res.json();
+          if (result.ok !== true || result.scope !== 'status-only') throw new Error('Unexpected status response');
+          console.log('Authenticated read-only connection verified.');
+          NODE
