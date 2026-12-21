@@ -136,3 +136,21 @@ test('one, two, three or four approved public images render without private link
  assert.throws(()=>prepare(original,{...variant,media:{mode:'approved-public',images:[{url:'https://blog-factory-omega.vercel.app/api/queue',alt:'image',sourceType:'original',rightsEvidence:'reviewed',publicApproved:true}]}}),/private/);
  assert.throws(()=>prepare(original,{...variant,media:{mode:'approved-public',images:[{url:'https://example.org/photo.webp',alt:'image',sourceType:'original',rightsEvidence:'none',publicApproved:false}]}}),/not public-approved/);
 });
+
+test('dot execution is independently gated, rejects old or changed approval and duplicate',async()=>{
+ const f=await fixture(),a=await approved(f),request={queueId:original.id,approvalDigest:a.approvalDigest};
+ await assert.rejects(f.ops.executeDotApproved(request),/disabled/);
+ f.cfg.BLOGGER_DOT_LIVE='YES';
+ await assert.rejects(f.ops.executeDotApproved(request),/cutoff/);
+ f.cfg.BLOGGER_DOT_APPROVAL_AFTER=new Date(Date.now()+60000).toISOString();
+ await assert.rejects(f.ops.executeDotApproved(request),/cutoff/);
+ f.cfg.BLOGGER_DOT_APPROVAL_AFTER=new Date(Date.now()-60000).toISOString();
+ await assert.rejects(f.ops.executeDotApproved({...request,approvalDigest:'incorrect'}),/digest mismatch/);
+ assert.deepEqual(f.stats(),{drafts:0,reserves:0});
+ assert.equal((await f.ops.executeDotApproved(request)).state,'SCHEDULE_CONFIRMED');
+ await assert.rejects(f.ops.executeDotApproved(request),/already attempted/);
+ assert.deepEqual(f.stats(),{drafts:1,reserves:1});
+ const g=await fixture(),b=await approved(g);g.cfg.BLOGGER_DOT_LIVE='YES';g.cfg.BLOGGER_DOT_APPROVAL_AFTER=new Date(Date.now()-60000).toISOString();g.changeQueue();
+ await assert.rejects(g.ops.executeDotApproved({queueId:original.id,approvalDigest:b.approvalDigest}),/queue changed/);
+ assert.deepEqual(g.stats(),{drafts:0,reserves:0});
+});
