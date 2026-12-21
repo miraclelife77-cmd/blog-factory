@@ -1,6 +1,6 @@
 import { put, list, get } from "@vercel/blob";
-import {queueAccess,safeQueueHeaders,validId,validAsset,allowedImageMime} from "../lib/blogger-bridge/queue-auth.mjs";
-async function saveImage(id,img,i){
+
+async function saveImage(id,img,i,{validId,allowedImageMime}){
  const m=String(img.dataUrl||"").match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/); if(!m||!allowedImageMime(m[1])||!validId(id)||!Number.isInteger(i)||i<0||i>3)return null;
  const ext=m[1].includes("jpeg")?"jpg":m[1].includes("webp")?"webp":"png";
  const pathname="queue-assets/"+id+"/"+String(i).padStart(2,"0")+"-"+(i===0?"thumbnail":"body") +"."+ext;
@@ -8,6 +8,8 @@ async function saveImage(id,img,i){
  return {pathname,role:String(img.role||""),caption:String(img.caption||""),sourceType:String(img.sourceType||"ai")};
 }
 export default async function handler(req,res){
+ const auth=await import("../lib/blogger-bridge/queue-auth.mjs");
+ const {queueAccess,safeQueueHeaders,validId,validAsset,allowedImageMime}=auth;
  safeQueueHeaders(req,res);
  const access=queueAccess(req,process.env);
  if(access===204)return res.status(204).end();
@@ -17,14 +19,14 @@ export default async function handler(req,res){
    const b=req.body||{};
    if(b.action==="upload-image"){
     const id=String(b.packageId||""); if(!validId(id))return res.status(400).json({error:"packageId required"});
-    const saved=await saveImage(id,{dataUrl:b.dataUrl,role:b.role,caption:b.caption,sourceType:b.sourceType},Number(b.index??0));
+    const saved=await saveImage(id,{dataUrl:b.dataUrl,role:b.role,caption:b.caption,sourceType:b.sourceType},Number(b.index??0),auth);
     if(!saved)return res.status(400).json({error:"이미지 데이터가 올바르지 않습니다."});
     return res.status(200).json({ok:true,image:saved});
    } if(!b.title||!b.content)return res.status(400).json({error:"제목과 본문이 필요합니다."});
    const id=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);
    const sources=(Array.isArray(b.sources)?b.sources:[]).slice(0,10).map(x=>({title:String(x.title||"").slice(0,500),source:String(x.source||"").slice(0,200),date:String(x.date||"").slice(0,50),url:String(x.url||"").slice(0,2000)}));
    const images=[];
-   for(let i=0;i<(Array.isArray(b.images)?b.images:[]).slice(0,4).length;i++){const raw=b.images[i];if(raw?.pathname){if(!validAsset(raw.pathname))return res.status(400).json({error:"이미지 경로 확인 필요"});images.push({pathname:String(raw.pathname),role:String(raw.role||""),caption:String(raw.caption||""),sourceType:String(raw.sourceType||"ai")});continue}const saved=await saveImage(id,raw,i);if(saved)images.push(saved)}
+   for(let i=0;i<(Array.isArray(b.images)?b.images:[]).slice(0,4).length;i++){const raw=b.images[i];if(raw?.pathname){if(!validAsset(raw.pathname))return res.status(400).json({error:"이미지 경로 확인 필요"});images.push({pathname:String(raw.pathname),role:String(raw.role||""),caption:String(raw.caption||""),sourceType:String(raw.sourceType||"ai")});continue}const saved=await saveImage(id,raw,i,auth);if(saved)images.push(saved)}
    const item={id,title:String(b.title).slice(0,300),content:String(b.content).slice(0,30000),category:String(b.category||""),hashtags:String(b.hashtags||""),thumbnail:String(b.thumbnail||""),sourcePrompt:String(b.sourcePrompt||"").slice(0,10000),sources,images,status:"게시 대기",createdAt:b.createdAt||new Date().toISOString()};
    await put("queue/"+id+".json",JSON.stringify(item),{access:"private",contentType:"application/json",addRandomSuffix:false,allowOverwrite:false});
    return res.status(200).json({ok:true,id,sources:sources.length,images:images.length});
