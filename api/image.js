@@ -1,4 +1,6 @@
+import {serveApprovedImage} from '../lib/blogger-public-media.mjs';
 export default async function handler(req,res){
+  if(serveApprovedImage(req,res))return;
   res.setHeader("Access-Control-Allow-Origin","https://miraclelife77-cmd.github.io");
   res.setHeader("Access-Control-Allow-Methods","POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers","Content-Type");
