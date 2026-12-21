@@ -108,3 +108,11 @@ test('split draft and reserve verified, no duplicate',async()=>{
  assert.deepEqual(f.stats(),{drafts:1,reserves:1});
  await assert.rejects(f.ops.reserveApprovedDraft(request),/no matching confirmed/);
 });
+
+test('stale SDK body is never used; independently read origin must match metadata',async()=>{
+ const b=blob(),seed=await createBlobLedger(b);await seed.withLock('a',async()=>{});
+ const current=await b.get('x',{useCache:false}),etag=current.blob.etag,raw=await new Response(current.stream).text();
+ let used=0;const stale={get:async()=>({statusCode:200,blob:{etag:'stale'},stream:new Response('not current').body}),put:b.put,head:async()=>({etag}),readOrigin:async()=>{used++;return {statusCode:200,blob:{etag},stream:new Response(raw).body}}};
+ const ledger=await createBlobLedger(stale);await ledger.withLock('a',async()=>{});assert.equal(used,1);
+ const mismatch=await createBlobLedger({...stale,head:async()=>({etag:'unknown'})});await assert.rejects(mismatch.withLock('a',async()=>assert.fail()),e=>e.ledgerReason==='METADATA_MISMATCH');
+});
