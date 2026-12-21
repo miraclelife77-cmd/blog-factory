@@ -1,0 +1,15 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {makeAgentHTTP,dispatchApproved,probeProtectedQueue} from '../lib/blogger-bridge/execution-http.mjs';
+const key='a'.repeat(40),digest='d'.repeat(64),q='test-queue',env={BLOGGER_AGENT_ENABLED:'YES',BLOGGER_AGENT_KEY:key,BLOGGER_OPERATOR_KEY:'o'.repeat(40),BLOGGER_APPROVAL_SIGNING_KEY:'s'.repeat(40)};
+function fixture(overrides={}){
+ const calls=[],ops={status:async()=>{calls.push('status');return {}},createApprovedDraft:async b=>{calls.push('draft');return {...b,state:'DRAFT_CONFIRMED',postId:'123'}},reserveApprovedDraft:async b=>{calls.push('reserve');return {...b,state:'SCHEDULE_CONFIRMED',postId:'123'}},verify:async()=>{calls.push('verify');return {observedStatus:'SCHEDULED'}}};
+ const handler=makeAgentHTTP({env:{...env,...overrides},operations:ops});
+ const request=async(body={action:'status'},headers={})=>{
+  const res={setHeader(){},status(code){this.code=code;return this},json(data){this.data=data;return this}};
+  await handler({method:'POST',headers:{host:'blog-factory-omega.vercel.app','content-type':'application/json',authorization:'Bearer '+key,...headers},body},res);return res
+ };
+ return {calls,request,ops}
+}
+test('agent requires distinct enabled credential, no browser origin',async()=>{for(const override of [{BLOGGER_AGENT_ENABLED:'NO'},{BLOGGER_AGENT_KEY:env.BLOGGER_OPERATOR_KEY}]){const f=fixture(override);assert.equal((await f.request()).code,503);assert.deepEqual(f.calls,[])}const f=fixture();assert.equal((await f.request({action:'status'},{authorization:'Bearer '+env.BLOGGER_OPERATOR_KEY})).code,403);assert.equal((await f.request({action:'status'},{origin:'https://example.com'})).code,403);assert.deepEqual(f.calls,[])});
+test('agent can only request approved execution/status, no approval editing',async()=>{const f=fixture();assert.equal((await f.request({action:'approve'})).code,400);assert.equal((await f.request({action:'draft',queueId:q,approvalDigest:digest,confirmed:false})).code,409);assert.equal((await f.request({action:'draft',queueId:q,approvalDigest:'fake',confirmed:true})).code,409);assert.equal((await f.request({action:'draft',queueId:q,approvalDigest:digest,confirmed:true})).code,200);assert.equal((await f.request({action:'reserve',queueId:q,approvalDigest:digest,confirmed:true})).code,200);assert.equal((await f.request({action:'verify',queueId:q})).code,200);assert.deepEqual(f.calls,['draft','reserve','verify'])});
+test('queue probe checks unauthorized rejection and authenticated image read',async()=>{let i=0;const r=await probeProtectedQueue(key,async(url,opts)=>{i++;if(i===1){assert.equal(opts.headers,undefined);return Response.json({code:'QUEUE_AUTH_REQUIRED'},{status:401})}assert.equal(opts.headers['X-Blog-Factory-Queue-Key'],key);if(i===2)return Response.json({items:[{images:[{pathname:'queue-assets/a/00-thumbnail.png'}]}]});return new Response(new Uint8Array([1,2,3]),{headers:{'content-type':'image/png'}})});assert.deepEqual(r,{anonymousBlocked:true,authenticatedRead:true,items:1,imageVerified:true})});
