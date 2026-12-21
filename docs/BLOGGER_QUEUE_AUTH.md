@@ -1,0 +1,8 @@
+# Queue access migration (v0.4)
+- Existing queue records and asset blobs are not moved, deleted or rewritten.
+- When BLOG_FACTORY_QUEUE_AUTH=YES, legacy /api/queue GET/POST require X-Blog-Factory-Queue-Key matching the production operator key. Missing config fails closed. Until enabled, legacy access is unchanged apart from origin, object path and media type restrictions.
+- The current app detects the pre-write 401 challenge and prompts for the key in a masked dialog. Key is held only in memory; requests with the key target the canonical queue origin/path and prohibit redirects. Never send this key to dot, AI endpoints, work prompts or external services.
+- Images load via authenticated fetch and are converted to data URLs for existing preview/download/export functions. Direct image URLs shared with outside agents will not work after enabling auth. Use a later separately scoped service integration rather than exposing the operator key.
+- Source URL links and queue IDs are constrained to avoid unsafe markup; image responses disable sniffing/caching, and upload types/paths are restricted to PNG/JPEG/WebP in the existing four-image format.
+- This is a shared operator credential rather than individual user identities. No automated posting route or live flag is introduced. Rotation requires updating the production variable and redeploying.
+- Before activation confirm operator compatibility, no third-party queue writer relies on anonymous access, and test list/asset read without mutating active records. Existing tabs may need a refresh. Tests run via node --test test/blogger*.test.mjs; these are mocked except the separately completed isolated storage probe.
