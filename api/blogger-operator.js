@@ -3,10 +3,11 @@ module.exports=async function(req,res){
   import('@vercel/blob'),import('../lib/blogger-bridge/blob-ledger.mjs'),import('../lib/blogger-bridge/operations.mjs'),import('../lib/blogger-bridge/queue.mjs'),import('../lib/blogger-bridge/operator-http.mjs'),import('../lib/blogger-bridge/storage-probe.mjs'),import('../lib/blogger-linked-client.mjs'),import('../lib/blogger-bridge/execution-http.mjs')
  ]);
  const readQueue=id=>readPrivateQueue(id,(path,opts)=>get(path,{...opts,useCache:false}));
+ let originToken=null,originPath=null,originUntil=0;
  const readOrigin=async path=>{
   if(typeof issueSignedToken!=='function'||typeof presignUrl!=='function')throw Error('ledger origin read SDK unavailable');
-  const validUntil=Date.now()+60_000,token=await issueSignedToken({pathname:path,operations:['get'],validUntil});
-  const {presignedUrl}=await presignUrl(token,{operation:'get',pathname:path,access:'private',validUntil,useCache:false});
+  if(!originToken||originPath!==path||originUntil<Date.now()+15_000){originUntil=Date.now()+120_000;originToken=await issueSignedToken({pathname:path,operations:['get'],validUntil:originUntil});originPath=path;}
+  const {presignedUrl}=await presignUrl(originToken,{operation:'get',pathname:path,access:'private',validUntil:Math.min(originUntil,Date.now()+60_000),useCache:false});
   const r=await fetch(presignedUrl,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Accept-Encoding':'identity'}});
   return {statusCode:r.status,blob:{etag:r.headers.get('etag')},stream:r.body};
  };

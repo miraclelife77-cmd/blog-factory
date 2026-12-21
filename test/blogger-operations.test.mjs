@@ -124,3 +124,9 @@ test('draft preflight and remote verify use a snapshot and do not publish',async
  assert.equal((await f.ops.verify({queueId:original.id})).observedStatus,'DRAFT');
  assert.deepEqual(f.stats(),{drafts:1,reserves:0});
 });
+
+test('transient verified read can retry without retrying mutations',async()=>{
+ const b=blob(),a=await createBlobLedger(b);await a.withLock('a',async()=>{});
+ let reads=0,writes=0;const ledger=await createBlobLedger({get:async(...args)=>{if(++reads===1)throw Error('transient read');return b.get(...args)},put:async(...args)=>{writes++;return b.put(...args)}});
+ await ledger.withLock('a',async()=>{});assert.equal(reads,2);assert.equal(writes,2);
+});
