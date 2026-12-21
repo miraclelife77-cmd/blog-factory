@@ -214,7 +214,7 @@ async function prepareNaver(){
     const uploaded=[];
     for(let i=0;i<imagePlan.length;i++){
       const x=imagePlan[i];
-      const rr=await fetch(queueEndpoint(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"upload-image",packageId,index:i,dataUrl:x.dataUrl,role:x.role,caption:x.caption,sourceType:x.sourceType||"ai"})});
+      const rr=await queueFetch(queueEndpoint(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"upload-image",packageId,index:i,dataUrl:x.dataUrl,role:x.role,caption:x.caption,sourceType:x.sourceType||"ai"})});
       const dd=await rr.json();if(!rr.ok)throw new Error(dd.error||("이미지 "+(i+1)+" 업로드 실패"));
       uploaded.push(dd.image);
     }
@@ -458,6 +458,50 @@ async function copyWorkPackage(){
 }
 
 function queueEndpoint(){return aiEndpoint().replace(/\/api\/generate\/?$/,"/api/queue")}
+// Queue access is scoped to the one configured production service. Keep the
+// user's operator key in memory only and never attach it to custom AI endpoints.
+let queueAccessKey="",queueKeyDialog=null;
+function requestQueueKey(){
+ if(queueKeyDialog)return queueKeyDialog;
+ queueKeyDialog=new Promise((resolve,reject)=>{
+  const d=document.createElement("dialog"),f=document.createElement("form");
+  d.style.cssText="border:1px solid #cad8d0;border-radius:12px;padding:22px;width:min(440px,90vw)";
+  f.innerHTML='<h3>게시 대기열 인증</h3><p>기존 Blogger 운영자 키를 입력하세요. 키는 이 탭의 메모리에만 유지됩니다.</p><label for="queueKeyInput">운영자 키</label><input id="queueKeyInput" type="password" autocomplete="off" minlength="32" required style="width:100%;padding:10px"><div class="actions"><button type="submit" class="btn primary">인증</button><button type="button" class="btn" id="queueKeyCancel">취소</button></div>';
+  d.append(f);document.body.append(d);
+  const finish=(value)=>{d.close();d.remove();value?resolve(value):reject(new Error("대기열 인증이 취소되었습니다."))};
+  f.addEventListener("submit",e=>{e.preventDefault();const value=f.querySelector("input").value;f.querySelector("input").value="";finish(value)});
+  f.querySelector("#queueKeyCancel").addEventListener("click",()=>finish(""));
+  d.addEventListener("cancel",e=>{e.preventDefault();finish("")});
+  d.showModal();
+ }).finally(()=>{queueKeyDialog=null});
+ return queueKeyDialog;
+}
+async function queueFetch(url,options={}){
+ const u=new URL(url,location.href);
+ if(u.origin!=="https://blog-factory-omega.vercel.app"||u.pathname!=="/api/queue")return fetch(url,options);
+ const send=key=>{const headers=new Headers(options.headers||{});if(key)headers.set("X-Blog-Factory-Queue-Key",key);return fetch(u.href,{...options,headers,credentials:"omit",redirect:"error",cache:"no-store"})};
+ const previous=queueAccessKey;
+ let r=await send(previous);
+ if(r.status!==401)return r;
+ // Retry only after a specific pre-write auth challenge, never after a network or storage failure.
+ let challenge;try{challenge=await r.clone().json()}catch{return r}
+ if(challenge.code!=="QUEUE_AUTH_REQUIRED")return r;
+ if(!queueAccessKey||queueAccessKey===previous){queueAccessKey="";queueAccessKey=await requestQueueKey()}
+ const used=queueAccessKey;r=await send(used);if(r.status===401&&queueAccessKey===used)queueAccessKey="";
+ return r;
+}
+function queueAssetPath(path){return typeof path==="string"&&/^queue-assets\/[a-zA-Z0-9_-]{1,80}\/(?:00-thumbnail|0[1-3]-body)\.(?:png|jpg|webp)$/.test(path)}
+function queueSourceLink(url){try{const u=new URL(url);return ["https:","http:"].includes(u.protocol)?u.href:""}catch{return ""}}
+async function queueImageData(path){
+ if(!queueAssetPath(path))throw new Error("이미지 경로 확인 필요");
+ const r=await queueFetch(queueEndpoint()+"?asset="+encodeURIComponent(path));if(!r.ok)throw new Error("이미지 조회 실패");
+ const blob=await r.blob();if(!["image/png","image/jpeg","image/webp"].includes(blob.type))throw new Error("이미지 형식 확인 필요");
+ return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("이미지 변환 실패"));reader.readAsDataURL(blob)})
+}
+async function hydrateQueueImages(box){
+ await Promise.allSettled([...box.querySelectorAll("img[data-queue-asset]")].map(async img=>{try{img.src=await queueImageData(img.dataset.queueAsset)}catch{img.alt+=" · 이미지 조회 실패"}}))
+}
+
 function currentQueuePayload(){
  const val=id=>document.getElementById(id)?.value||"";
  const sources=preparedPackage?.sources?.length?preparedPackage.sources:(Array.isArray(window.currentSources)?window.currentSources:[]);
@@ -482,14 +526,14 @@ async function sendCurrentToQueue(){
      if(im.pathname){saved.push({pathname:im.pathname,role:im.role||"",caption:im.caption||"",sourceType:im.sourceType||"ai"});continue}
      if(!im.dataUrl)throw new Error("이미지 "+(i+1)+" 데이터가 없습니다. 네이버 게시 준비를 다시 실행해 주세요.");
      st.textContent="이미지 "+(i+1)+"/4 저장 중…";
-     const ur=await fetch(queueEndpoint(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"upload-image",packageId,index:i,dataUrl:im.dataUrl,role:im.role,caption:im.caption,sourceType:im.sourceType||"ai"})});
+     const ur=await queueFetch(queueEndpoint(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"upload-image",packageId,index:i,dataUrl:im.dataUrl,role:im.role,caption:im.caption,sourceType:im.sourceType||"ai"})});
      let ud={};try{ud=await ur.json()}catch{}
      if(!ur.ok)throw new Error(ud.error||("이미지 "+(i+1)+" 업로드 HTTP "+ur.status));
      saved.push(ud.image);
    }
    p.images=saved;
    st.textContent="이미지 저장 완료. 글·출처 정보를 게시 대기열에 등록 중…";
-   const r=await fetch(queueEndpoint(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});
+   const r=await queueFetch(queueEndpoint(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});
    let d={};try{d=await r.json()}catch{}
    if(!r.ok)throw new Error(d.error||("저장 HTTP "+r.status));
    preparedPackage={packageId,images:saved,sources:p.sources.map(v=>({...v}))};
@@ -506,24 +550,24 @@ function queueDetailsHtml(x){
  const sources=(x.sources||[]);
  const images=(x.images||[]);
  let h='<div class="muted">출처 '+sources.length+'건 · 이미지 '+images.length+'장</div>';
- if(sources.length)h+='<div style="margin-top:10px"><b>출처</b>'+sources.map(v=>'<div style="margin-top:6px">'+esc([v.source,v.title,v.date,v.status].filter(Boolean).join(" · "))+(v.url?'<br><a target="_blank" rel="noopener" href="'+esc(v.url)+'">'+esc(v.url)+'</a>':"")+'</div>').join("")+'</div>';
- if(images.length)h+='<div style="margin-top:12px"><b>공유 이미지</b><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:8px">'+images.map((im,k)=>'<div><div class="muted">'+esc(im.role||(k===0?"대표 이미지":"본문 이미지 "+k))+'</div><img src="'+queueEndpoint()+'?asset='+encodeURIComponent(im.pathname||"")+'" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px;margin-top:5px" alt="'+esc(im.caption||im.role||"블로그 이미지")+'"></div>').join("")+'</div></div>';
+ if(sources.length)h+='<div style="margin-top:10px"><b>출처</b>'+sources.map(v=>'<div style="margin-top:6px">'+esc([v.source,v.title,v.date,v.status].filter(Boolean).join(" · "))+(queueSourceLink(v.url)?'<br><a target="_blank" rel="noopener noreferrer" href="'+esc(queueSourceLink(v.url))+'">'+esc(v.url)+'</a>':"")+'</div>').join("")+'</div>';
+ if(images.length)h+='<div style="margin-top:12px"><b>공유 이미지</b><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:8px">'+images.map((im,k)=>'<div><div class="muted">'+esc(im.role||(k===0?"대표 이미지":"본문 이미지 "+k))+'</div><img data-queue-asset="'+esc(im.pathname||"")+'" style="width:100%;max-height:220px;object-fit:cover;border-radius:8px;margin-top:5px" alt="'+esc(im.caption||im.role||"블로그 이미지")+'"></div>').join("")+'</div></div>';
  return h;
 }
 async function loadQueue(){
  const box=document.getElementById("queueList"); if(!box)return; box.innerHTML='<div class="card muted">공용 대기열을 불러오는 중…</div>';
  try{
-  const r=await fetch(queueEndpoint());const d=await r.json();if(!r.ok)throw new Error(d.error||"불러오기 실패");const items=d.items||[];
+  const r=await queueFetch(queueEndpoint());const d=await r.json();if(!r.ok)throw new Error(d.error||"불러오기 실패");const items=(d.items||[]).filter(x=>typeof x.id==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(x.id));
   box.innerHTML=items.length?items.map(x=>'<div class="card"><div class="muted">'+esc(x.status||"게시 대기")+' · '+esc(formatQueueTime(x.createdAt))+' (한국시간)</div><h3>'+esc(x.title||"제목 없음")+'</h3><p>'+esc((x.content||"").slice(0,180))+(x.content?.length>180?"…":"")+'</p><div class="muted">카테고리: '+esc(x.category||"")+' · '+esc(x.hashtags||"")+'</div>'+queueDetailsHtml(x)+'<button class="btn primary" style="margin-top:10px" onclick="openQueueItem(\''+x.id+'\')">내용 열기</button></div>').join(""):'<div class="card muted">현재 게시 대기 콘텐츠가 없습니다.</div>';
-  window.sharedQueue=items;
+  window.sharedQueue=items;await hydrateQueueImages(box);
  }catch(e){box.innerHTML='<div class="card">대기열 불러오기 실패: '+esc(e.message)+'<p class="muted">서버 연결 또는 CORS 상태를 확인해주세요. 작성 중인 글은 유지됩니다.</p><button class="btn" onclick="loadQueue()">다시 시도</button></div>'}
 }
 async function openQueueItem(id){
  let x=(window.sharedQueue||[]).find(v=>v.id===id);if(!x)return;
- try{const r=await fetch(queueEndpoint()+"?id="+encodeURIComponent(id));const d=await r.json();if(!r.ok)throw new Error(d.error||"글 불러오기 실패");x=d.item;}catch(e){alert("글 전체 불러오기 실패: "+e.message);return;}
+ try{const r=await queueFetch(queueEndpoint()+"?id="+encodeURIComponent(id));const d=await r.json();if(!r.ok)throw new Error(d.error||"글 불러오기 실패");x=d.item;}catch(e){alert("글 전체 불러오기 실패: "+e.message);return;}
  ["title","content","project","tags","thumb","aiPrompt"].forEach(k=>{const map={project:"category",tags:"hashtags",thumb:"thumbnail",aiPrompt:"sourcePrompt"};const el=document.getElementById(k);if(el)el.value=x[map[k]||k]||""});
  window.currentSources=x.sources||[];
- imagePlan=(x.images||[]).map(v=>({...v,dataUrl:v.pathname?(queueEndpoint()+"?asset="+encodeURIComponent(v.pathname)):""}));
+ imagePlan=await Promise.all((x.images||[]).map(async v=>{let dataUrl="";if(v.pathname){try{dataUrl=await queueImageData(v.pathname)}catch{}}return {...v,dataUrl}}));
  renderImageCards();
  let extra="";
  if(window.currentSources.length)extra+="\n\n출처\n"+window.currentSources.map(s=>"• "+[s.source,s.title,s.date].filter(Boolean).join(" · ")+"\n  "+(s.url||"")).join("\n");
@@ -531,3 +575,4 @@ async function openQueueItem(id){
  const p=document.getElementById("aiPrompt");if(p)p.value=(p.value||"")+extra;
  document.querySelector('[data-p="today"]').click();
 }
+
