@@ -1,0 +1,22 @@
+✔ read-only linked client enforces private token path and has no posting capability (7.228821ms)
+✔ posting disabled unless separate flag; no token or network read (0.795115ms)
+✔ registered production callback, exact scope, offline access and PKCE (3.0522ms)
+✔ wrong or expired OAuth state rejected (1.754843ms)
+✔ encrypted token has authenticated context (0.658373ms)
+✔ exchange verifies exact blog and admin read only (5.111192ms)
+✔ reject missing refresh token or extra scope (0.869385ms)
+✔ reject wrong blog before any storage (0.529513ms)
+✔ missing env disables route, no API call (0.667866ms)
+✔ reject external origin, wrong operator, preview hosts (0.342807ms)
+✔ setup form cannot transmit credential in URL and is non-cacheable (0.387673ms)
+✔ full consent flow stores encrypted offline token once and does not publish (1.920228ms)
+✔ missing or denied consent never contacts token endpoint (0.593722ms)
+✔ storage error after exchange is not reported as connected or retried (1.633074ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 249.017096
