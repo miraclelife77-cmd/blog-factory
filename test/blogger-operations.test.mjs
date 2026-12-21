@@ -28,15 +28,16 @@ async function fixture({live=true,uncertain=false}={}){
   get:async()=>post,
   reserve:async(id,when)=>{reserves++;post={...post,status:'SCHEDULED',published:when}}
  };
- const ops=makeOperations({env:{...env,BLOGGER_BRIDGE_LIVE:live?'YES':'NO'},readQueue:async()=>structuredClone(q),ledger,connect:async()=>client});
- return {ops,ledger,storage,stats:()=>({drafts,reserves}),changeQueue:()=>{q.content+=' changed'},review:()=>ops.review({key,queueId:original.id,variant,scheduledKst})};
+ const cfg={...env,BLOGGER_BRIDGE_LIVE:live?'YES':'NO',BLOG_FACTORY_QUEUE_AUTH:'YES',BLOGGER_TEST_QUEUE_ID:original.id,BLOGGER_TEST_APPROVAL_DIGEST:'fake'};
+ const ops=makeOperations({env:cfg,readQueue:async()=>structuredClone(q),ledger,connect:async()=>client});
+ return {ops,cfg,ledger,storage,execute:()=>ops.execute({queueId:original.id,approvalDigest:cfg.BLOGGER_TEST_APPROVAL_DIGEST}),stats:()=>({drafts,reserves}),changeQueue:()=>{q.content+=' changed'},review:()=>ops.review({key,queueId:original.id,variant,scheduledKst})};
 }
-async function approved(f){const r=await f.review();await f.ops.approveReview({key,...r,confirmed:true});return r}
+async function approved(f){const r=await f.review();const a=await f.ops.approveReview({key,...r,confirmed:true});f.cfg.BLOGGER_TEST_APPROVAL_DIGEST=a.approvalDigest;return a}
 test('approval, verified scheduled state, no duplicate repeat',async()=>{
  const f=await fixture();await approved(f);
- assert.equal((await f.ops.execute({queueId:original.id})).state,'SCHEDULE_CONFIRMED');
+ assert.equal((await f.execute()).state,'SCHEDULE_CONFIRMED');
  assert.equal((await f.ops.verify({queueId:original.id})).observedStatus,'SCHEDULED');
- await assert.rejects(f.ops.execute({queueId:original.id}),/already attempted/);
+ await assert.rejects(f.execute(),/already attempted/);
  assert.deepEqual(f.stats(),{drafts:1,reserves:1});
  assert.equal((await f.ops.status()).approvalCount,1);
 });
@@ -46,23 +47,23 @@ test('operator required; explicit approval, exact date and content',async()=>{
  await assert.rejects(f.ops.approveReview({key,...r,confirmed:false}),/explicit/);
  await assert.rejects(f.ops.approveReview({key,...r,review:{...r.review,scheduledKst:'2030-01-01T00:00+09:00'},confirmed:true}),/changed/);
  await assert.rejects(f.ops.approveReview({key,...r,plan:{...r.plan,title:'changed'},confirmed:true}),/changed/);
- await assert.rejects(f.ops.execute({queueId:original.id}),/no valid/);
+ await assert.rejects(f.execute(),/no valid/);
  assert.deepEqual(f.stats(),{drafts:0,reserves:0});
 });
 test('live switch off blocks remote writes',async()=>{
  const f=await fixture({live:false});await approved(f);
- await assert.rejects(f.ops.execute({queueId:original.id}),/publishing disabled/);
+ await assert.rejects(f.execute(),/publishing disabled/);
  assert.deepEqual(f.stats(),{drafts:0,reserves:0});
 });
 test('changed queue blocks execution',async()=>{
  const f=await fixture();await approved(f);f.changeQueue();
- await assert.rejects(f.ops.execute({queueId:original.id}),/queue changed/);
+ await assert.rejects(f.execute(),/queue changed/);
  assert.deepEqual(f.stats(),{drafts:0,reserves:0});
 });
 test('uncertain remote write never retried',async()=>{
  const f=await fixture({uncertain:true});await approved(f);
- await assert.rejects(f.ops.execute({queueId:original.id}),/uncertain/);
- await assert.rejects(f.ops.execute({queueId:original.id}),/already attempted/);
+ await assert.rejects(f.execute(),/uncertain/);
+ await assert.rejects(f.execute(),/already attempted/);
  assert.deepEqual(f.stats(),{drafts:1,reserves:0});
  assert.equal((await f.ops.status()).entries[0].state,'DRAFT_REVIEW_REQUIRED');
 });
@@ -79,7 +80,7 @@ test('uncertain persistence leaves lock closed',async()=>{
 });
 test('concurrent execution is exclusive',async()=>{
  const f=await fixture();await approved(f);
- const outcomes=await Promise.allSettled([f.ops.execute({queueId:original.id}),f.ops.execute({queueId:original.id})]);
+ const outcomes=await Promise.allSettled([f.execute(),f.execute()]);
  assert.equal(outcomes.filter(o=>o.status==='fulfilled').length,1);
  assert.deepEqual(f.stats(),{drafts:1,reserves:1});
 });
@@ -90,4 +91,20 @@ test('cross-queue duplicate title and body detected',async()=>{
   assert.ok(await a.findDuplicate({titleKey:'original',originalTitleKey:'other',bodyKey:'different'}));
   assert.ok(await a.findDuplicate({titleKey:'different',originalTitleKey:'other',bodyKey:'body'}));
  });
+});
+
+test('one-off live target and approval digest both required',async()=>{
+ const f=await fixture(),a=await approved(f);
+ await assert.rejects(f.ops.createApprovedDraft({queueId:'another',approvalDigest:a.approvalDigest}),/target not authorized/);
+ await assert.rejects(f.ops.createApprovedDraft({queueId:original.id,approvalDigest:'other'}),/target not authorized/);
+ f.cfg.BLOG_FACTORY_QUEUE_AUTH='NO';
+ await assert.rejects(f.ops.createApprovedDraft({queueId:original.id,approvalDigest:a.approvalDigest}),/publishing disabled/);
+ assert.deepEqual(f.stats(),{drafts:0,reserves:0});
+});
+test('split draft and reserve verified, no duplicate',async()=>{
+ const f=await fixture(),a=await approved(f),request={queueId:original.id,approvalDigest:a.approvalDigest};
+ assert.equal((await f.ops.createApprovedDraft(request)).state,'DRAFT_CONFIRMED');
+ assert.equal((await f.ops.reserveApprovedDraft(request)).state,'SCHEDULE_CONFIRMED');
+ assert.deepEqual(f.stats(),{drafts:1,reserves:1});
+ await assert.rejects(f.ops.reserveApprovedDraft(request),/no matching confirmed/);
 });
