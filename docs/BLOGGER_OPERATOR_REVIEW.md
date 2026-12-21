@@ -1,0 +1,7 @@
+# Operator review interface
+- Production-only /api/blogger-operator. GET renders a shell with no data. POST requires exact host, origin, JSON and a distinct 32+ character operator key; no credentials in URLs, local storage or page markup.
+- Set BLOGGER_OPERATOR_UI=YES, BLOGGER_OPERATOR_KEY and BLOGGER_APPROVAL_SIGNING_KEY in production environment. Operator retains their own randomly generated key. Do not give the key to dot. The interface shuts down if BLOGGER_BRIDGE_LIVE=YES.
+- Supports list, item, review and explicit approve; no remote Google client or execution route. Preview is text-only (escaped HTML displayed literally); public image workflow remains a separate phase. The review signature binds exact payload and time for 15 minutes.
+- The isolated storage probe creates a new private random object under blogger-ops-probe/, checks duplicate creation and stale ETag rejection and latest consistent reads, requests conditional deletion, and sets a one-day TTL for interrupted tests. No approved article, queue or OAuth record is touched. Run after confirming storage usage allowance.
+- Existing public /api/queue endpoint access controls are not migrated yet; preserve current workflows until compatibility is checked and require secured access before enabling actual writes. Do not store confidential content in this legacy queue.
+- Test: node --test test/blogger*.test.mjs (mocked operations and storage, HTTP shell syntax and access checks).
