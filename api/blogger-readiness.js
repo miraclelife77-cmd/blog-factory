@@ -1,0 +1,1 @@
+module.exports=async function bloggerReadiness(req,res){const [{get},{makeReadinessHandler},{linkedClient}]=await Promise.all([import('@vercel/blob'),import('../lib/blogger-readiness.mjs'),import('../lib/blogger-linked-client.mjs')]);return makeReadinessHandler({env:process.env,connect:()=>linkedClient({get,posting:false})})(req,res);};
