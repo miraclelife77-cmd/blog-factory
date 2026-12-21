@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBlobLedger} from '../lib/blogger-bridge/blob-ledger.mjs';
 import {makeOperations} from '../lib/blogger-bridge/operations.mjs';
-import {BLOG_ID} from '../lib/blogger-bridge/core.mjs';
+import {BLOG_ID,prepare} from '../lib/blogger-bridge/core.mjs';
 function blob(){
  let data=null,n=0,fail=false;
  return {
@@ -129,4 +129,10 @@ test('transient verified read can retry without retrying mutations',async()=>{
  const b=blob(),a=await createBlobLedger(b);await a.withLock('a',async()=>{});
  let reads=0,writes=0;const ledger=await createBlobLedger({get:async(...args)=>{if(++reads===1)throw Error('transient read');return b.get(...args)},put:async(...args)=>{writes++;return b.put(...args)}});
  await ledger.withLock('a',async()=>{});assert.equal(reads,2);assert.equal(writes,2);
+});
+
+test('one, two, three or four approved public images render without private links',()=>{
+ for(let n=1;n<=4;n++){const images=Array.from({length:n},(_,i)=>({url:'https://example.org/photo-'+i+'.webp',alt:'설명 '+i,sourceType:'original',rightsEvidence:'reviewed',publicApproved:true}));const plan=prepare(original,{...variant,media:{mode:'approved-public',images}});assert.equal(plan.media.images.length,n);assert.equal((plan.content.match(/<img /g)||[]).length,n);}
+ assert.throws(()=>prepare(original,{...variant,media:{mode:'approved-public',images:[{url:'https://blog-factory-omega.vercel.app/api/queue',alt:'image',sourceType:'original',rightsEvidence:'reviewed',publicApproved:true}]}}),/private/);
+ assert.throws(()=>prepare(original,{...variant,media:{mode:'approved-public',images:[{url:'https://example.org/photo.webp',alt:'image',sourceType:'original',rightsEvidence:'none',publicApproved:false}]}}),/not public-approved/);
 });
